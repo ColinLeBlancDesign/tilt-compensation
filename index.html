@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tilt Button</title>
+<style>
+  :root {
+    --bg: #f3f3f1; --fg: #141414; --muted: #8b8b87;
+    --fill: #141414; --on-fill: #fff;
+    --surface: #fff; --border: rgba(0,0,0,.14); --tint: rgba(0,0,0,.05);
+    --shadow: 0 10px 30px rgba(0,0,0,.10), 0 2px 6px rgba(0,0,0,.06);
+    --ease-out: cubic-bezier(.32,.72,0,1);
+    --ease-in-out: cubic-bezier(.65,0,.35,1);
+    --g: 0;          /* px of tilt compensation, unitless, set from JS */
+    --stretch: 1;    /* icon-only stretch for the round button */
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e0e0e; --fg: #f2f2f0; --muted: #73736f;
+      --fill: #f2f2f0; --on-fill: #0e0e0e;
+      --surface: #1b1b1b; --border: rgba(255,255,255,.16); --tint: rgba(255,255,255,.07);
+      --shadow: 0 10px 30px rgba(0,0,0,.5);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    height: 100dvh;
+    background: var(--bg); color: var(--fg);
+    font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto;
+    -webkit-font-smoothing: antialiased;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation; overflow: hidden;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { border: 0; padding: 0; background: none; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
+
+  /* ---------- top tabs ---------- */
+  nav {
+    display: flex; justify-content: center; gap: 4px;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 0;
+  }
+  nav button {
+    min-height: 44px; padding: 0 10px; border-radius: 10px;
+    color: var(--muted); transition: color 150ms ease-out;
+  }
+  nav button[aria-current="true"] { color: var(--fg); }
+
+  /* ---------- swipeable track ---------- */
+  /* The swipe track fills the whole screen. Everything else floats above it and lets
+     touches fall through, except the few real controls. */
+  .stage { position: fixed; inset: 0; }
+  nav, .controls, footer { position: relative; z-index: 1; pointer-events: none; }
+  nav { grid-row: 1; } .controls { grid-row: 2; } footer { grid-row: 4; }
+  nav button, #toggle, #sim, .credit a, .credit button { pointer-events: auto; }
+  /* Toggle + pitch sit under the tab row */
+  .controls { display: grid; justify-items: center; gap: 8px; padding-top: 8px; }
+  /* Touch devices swipe instead: no tab row, so the toggle takes over the top safe area */
+  @media (pointer: coarse) {
+    nav { display: none; }
+    .controls { padding-top: calc(14px + env(safe-area-inset-top)); }
+  }
+  /* Page dots */
+  .swipe { display: grid; justify-items: center; gap: 16px; }
+  .dots { display: flex; gap: 8px; }
+  .dots i {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--fg);
+    opacity: .22; transition: opacity 150ms ease-out;
+  }
+  .dots i.on { opacity: 1; }
+  .track {
+    height: 100%; min-width: 0;
+    display: flex; overflow-x: auto; overflow-y: hidden;
+    scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .track::-webkit-scrollbar { display: none; }
+  .slide {
+    flex: 0 0 100%; scroll-snap-align: center; scroll-snap-stop: always;
+    display: grid; place-items: center; padding-bottom: 12vh;
+  }
+  /* Fixed-height slot so nothing around a component moves as it grows */
+  .slot { height: 72px; display: grid; place-items: center; }
+
+  /* ---------- shared tilt behaviour ----------
+     Each component declares its resting height in --h (unitless px).
+     --ratio is how much taller it is right now, used to stretch what's inside. */
+  .comp {
+    --ratio: calc(1 + var(--g) / var(--h));
+    height: calc((var(--h) + var(--g)) * 1px);
+    font: 500 16px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    transition: height 220ms var(--ease-in-out), border-radius 220ms var(--ease-in-out), transform 150ms ease-out;
+  }
+  .ink {
+    display: inline-block;
+    transform: scaleY(var(--ratio));
+    transition: transform 220ms var(--ease-in-out), rotate 180ms var(--ease-out);
+  }
+  .pressable:active { transform: scale(.96); }
+
+  /* 1. round icon button */
+  .icon-btn {
+    --h: 64; width: 64px; border-radius: 50%;
+    background: var(--fill); color: var(--on-fill);
+    display: grid; place-items: center;
+  }
+  .icon-btn svg { transform: scaleY(var(--stretch)); transition: transform 220ms var(--ease-in-out); }
+
+  /* 2. regular button */
+  .btn {
+    --h: 48; padding: 0 24px;
+    border-radius: 14px / calc(14px * var(--ratio));
+    background: var(--fill); color: var(--on-fill);
+  }
+
+  /* 3. input */
+  .field {
+    --h: 48; width: min(280px, 76vw); padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px / calc(14px * var(--ratio));
+    background: var(--surface); font-weight: 400;
+    -webkit-user-select: text; user-select: text;
+    transition: height 220ms var(--ease-in-out), border-radius 220ms var(--ease-in-out), border-color 150ms ease-out;
+  }
+  .field::placeholder { color: var(--muted); }
+  .field:focus { outline: none; border-color: var(--fg); box-shadow: 0 0 0 1px var(--fg); }
+
+  /* 4. dropdown */
+  .dd { position: relative; width: min(280px, 76vw); }
+  .dd-trigger {
+    --h: 48; width: 100%; padding: 0 12px 0 14px;
+    display: flex; align-items: center; justify-content: space-between;
+    border: 1px solid var(--border);
+    border-radius: 14px / calc(14px * var(--ratio));
+    background: var(--surface); font-weight: 400;
+  }
+  .dd-trigger svg { color: var(--muted); }
+  .dd[data-open] .dd-trigger svg { rotate: 180deg; }
+  .menu {
+    position: absolute; left: 0; right: 0; top: calc(100% + 6px);
+    padding: 6px; border-radius: 14px;
+    background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
+    transform-origin: top center;
+    opacity: 0; transform: translateY(-4px) scale(.97);
+    visibility: hidden; pointer-events: none;
+    transition: opacity 130ms ease-in, transform 130ms ease-in, visibility 0s linear 130ms;
+  }
+  .dd[data-open] .menu {
+    opacity: 1; transform: none; visibility: visible; pointer-events: auto;
+    transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out), visibility 0s;
+  }
+  .opt {
+    --h: 44; width: 100%; padding: 0 8px 0 10px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-radius: 9px / calc(9px * var(--ratio));
+    font-weight: 400; text-align: left;
+    transition: height 220ms var(--ease-in-out), background-color 150ms ease-out;
+  }
+  .opt:active { background: var(--tint); }
+  .opt svg { opacity: 0; }
+  .opt[aria-selected="true"] svg { opacity: 1; }
+  @media (hover: hover) and (pointer: fine) {
+    .opt:hover { background: var(--tint); }
+    nav button:hover { color: var(--fg); }
+  }
+
+  /* ---------- footer ---------- */
+  footer {
+    display: grid; justify-items: center; gap: 10px;
+    padding: 0 16px calc(18px + env(safe-area-inset-bottom));
+  }
+  /* Swipe hint: --p (0 to 1) carries the highlight from just off the left edge to just off the right */
+  #hint {
+    --p: 0;
+    font-size: 11px; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--muted); white-space: nowrap;
+    background: linear-gradient(90deg, var(--muted) 44%, var(--fg) 50%, var(--muted) 56%) 0 0 / 300% 100%;
+    background-position-x: calc((85 - 70 * var(--p)) * 1%);
+    -webkit-background-clip: text; background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  #readout, #data { color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; min-height: 1.4em; }
+  #readout b, #data b { color: var(--fg); font-weight: 500; }
+  #sim { width: min(240px, 70vw); accent-color: var(--fg); margin: 0; }
+  #toggle {
+    min-height: 44px; padding: 0 14px; border-radius: 22px;
+    display: flex; align-items: center; gap: 10px;
+    border: 1px solid var(--border);
+    transition: transform 150ms ease-out;
+  }
+  #toggle:active { transform: scale(.96); }
+  /* Label swap: the pill's width eases to the new copy while the old line lifts out and the new one rises in */
+  .lbl { position: relative; display: block; height: 1.4em; transition: width 260ms var(--ease-in-out); }
+  .lbl span {
+    position: absolute; left: 0; top: 0; white-space: nowrap;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), filter 200ms var(--ease-out);
+  }
+  .lbl .enter { opacity: 0; transform: translateY(6px); filter: blur(2px); transition: none; }
+  .lbl .exit  { opacity: 0; transform: translateY(-6px); filter: blur(2px); transition-duration: 150ms; transition-timing-function: ease-in; }
+  .sw {
+    flex: none;
+    width: 34px; height: 20px; border-radius: 10px; padding: 2px;
+    background: var(--border); transition: background-color 150ms ease-out;
+  }
+  .sw i {
+    display: block; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.25);
+    transition: transform 180ms var(--ease-out);
+  }
+  #toggle[aria-checked="true"] .sw { background: var(--fg); }
+  #toggle[aria-checked="true"] .sw i { transform: translateX(14px); background: var(--bg); }
+
+  /* ---------- credit + skill dialog ---------- */
+  .credit { display: flex; align-items: center; gap: 2px; margin: 0 0 -10px; color: var(--muted); }
+  .credit a, .credit button {
+    min-height: 44px; padding: 0 6px; display: inline-flex; align-items: center;
+    color: var(--fg); text-decoration: underline; text-decoration-color: var(--border);
+    text-underline-offset: 3px; border-radius: 8px;
+  }
+  dialog {
+    width: min(380px, calc(100vw - 32px)); padding: 20px;
+    border: 1px solid var(--border); border-radius: 18px;
+    background: var(--surface); color: var(--fg); box-shadow: var(--shadow);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog[open] { opacity: 1; transform: none; transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+  @starting-style { dialog[open] { opacity: 0; transform: scale(.96); } }
+  dialog h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; text-wrap: balance; }
+  dialog p { margin: 0 0 14px; color: var(--muted); }
+  dialog a { color: var(--fg); text-underline-offset: 3px; }
+  dialog pre {
+    margin: 0 0 14px; padding: 12px; border-radius: 10px; background: var(--tint);
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre-wrap; word-break: break-all;
+    -webkit-user-select: text; user-select: text;
+  }
+  .actions { display: flex; gap: 8px; }
+  .actions button {
+    flex: 1; min-height: 44px; border-radius: 12px; font-weight: 500;
+    border: 1px solid var(--border); transition: transform 150ms ease-out;
+  }
+  .actions button:active { transform: scale(.96); }
+  .actions .primary { background: var(--fill); color: var(--on-fill); border-color: transparent; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<nav aria-label="Components">
+  <button type="button" data-go="0" aria-current="true">Icon</button>
+  <button type="button" data-go="1">Button</button>
+  <button type="button" data-go="2">Input</button>
+  <button type="button" data-go="3">Dropdown</button>
+</nav>
+
+<div class="controls">
+  <button id="toggle" type="button" role="switch" aria-checked="false">
+    <span id="toggleLabel" class="lbl"><span>Enable motion (required)</span></span>
+    <span class="sw" aria-hidden="true"><i></i></span>
+  </button>
+  <div id="readout"></div>
+  <div id="data" hidden>pitch <b><span id="nfPitch"></span></b> · height <b id="growOn"><span id="nfGrow"></span></b><b id="growOff" hidden>off</b></div>
+  <input id="sim" type="range" min="0" max="90" value="90" aria-label="Simulated pitch" hidden>
+</div>
+
+<div class="stage">
+<main class="track" id="track">
+  <section class="slide" aria-label="Icon button">
+    <div class="slot">
+      <button class="comp icon-btn pressable" type="button" aria-label="Add">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path vector-effect="non-scaling-stroke" d="M12 5v14M5 12h14"/>
+        </svg>
+      </button>
+    </div>
+  </section>
+
+  <section class="slide" aria-label="Button">
+    <div class="slot">
+      <button class="comp btn pressable" type="button"><span class="ink">Continue</span></button>
+    </div>
+  </section>
+
+  <section class="slide" aria-label="Input">
+    <div class="slot">
+      <input class="comp field" type="text" inputmode="email" placeholder="name@example.com" aria-label="Email"
+             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+    </div>
+  </section>
+
+  <section class="slide" aria-label="Dropdown">
+    <div class="slot">
+      <div class="dd" id="dd">
+        <button class="comp dd-trigger pressable" id="ddTrigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+          <span class="ink" id="ddLabel">Medium</span>
+          <svg class="ink" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </button>
+        <div class="menu" id="ddMenu" role="listbox" aria-label="Size">
+          <button class="comp opt" type="button" role="option" aria-selected="false"><span class="ink">Small</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></button>
+          <button class="comp opt" type="button" role="option" aria-selected="true"><span class="ink">Medium</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></button>
+          <button class="comp opt" type="button" role="option" aria-selected="false"><span class="ink">Large</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></button>
+          <button class="comp opt" type="button" role="option" aria-selected="false"><span class="ink">Extra large</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+
+<footer>
+  <div class="swipe">
+    <div id="hint">Swipe to try other components</div>
+    <div class="dots" id="dots" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></div>
+  </div>
+  <div class="credit">
+    <span>By</span><a href="https://colin.cv" target="_blank" rel="noopener">Colin LeBlanc</a>
+    <span aria-hidden="true">·</span>
+    <button id="skillOpen" type="button">Get the skill</button>
+  </div>
+</footer>
+
+<dialog id="skillDialog" aria-labelledby="skillTitle">
+  <h2 id="skillTitle">Add tilt compensation to Claude Code</h2>
+  <p>This installs a skill that teaches your coding agent the technique. Run it in a terminal, then ask for tilt-aware components. <a href="/SKILL.md" target="_blank" rel="noopener">Read the skill file</a> or <a href="https://github.com/ColinLeBlancDesign/tilt-compensation" target="_blank" rel="noopener">view it on GitHub</a>.</p>
+  <pre id="skillCmd">mkdir -p ~/.claude/skills/tilt-compensation && curl -fsSL https://tilt-button.vercel.app/SKILL.md -o ~/.claude/skills/tilt-compensation/SKILL.md</pre>
+  <div class="actions">
+    <button id="skillClose" type="button">Close</button>
+    <button id="skillCopy" class="primary" type="button">Copy command</button>
+  </div>
+</dialog>
+
+<script>
+  const T_HIGH = 55;  // above this pitch: first GROW value
+  const T_LOW  = 30;  // below this pitch: last GROW value, between: middle
+  const HYST   = 3;   // degrees of hysteresis so it doesn't flicker at a boundary
+  const GROW   = [0, 1, 2];        // px added to every component's height at each level
+  const ICON_GROW = [0, 0.5, 1];   // px added to the round button's plus icon at each level
+  const ICON = 14;                 // drawn height of the plus, before stroke caps
+
+  const root = document.documentElement;
+  const $ = id => document.getElementById(id);
+  const readout = $('readout'), toggle = $('toggle'), sim = $('sim');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  const needsPermission = typeof DeviceOrientationEvent !== 'undefined' &&
+    typeof DeviceOrientationEvent.requestPermission === 'function';
+
+  let listening = false, gotEvent = false;
+  let enabled = !needsPermission; // iOS starts off: motion access needs a tap
+  let pitch = null, level = 0; // level: index into GROW
+
+  function nextLevel(p, cur) {
+    // boundaries shift by HYST depending on which side we're coming from
+    const hi = T_HIGH + (cur === 0 ? -HYST : HYST);
+    const lo = T_LOW  + (cur === 2 ? HYST : -HYST);
+    if (p >= hi) return 0;
+    if (p < lo) return 2;
+    return 1;
+  }
+
+  let shownDeg = null, shownGrow = null;
+
+  // Toggle label: swaps copy with a short crossfade and eases the pill to the new width.
+  // No animation for the state the page loads in, only for changes the user causes.
+  const lbl = $('toggleLabel');
+  let lblText = lbl.textContent.trim(), booted = false;
+  lbl.style.width = lbl.firstElementChild.offsetWidth + 'px';
+  function setLabel(text) {
+    if (text === lblText) return;
+    lblText = text;
+    const old = [...lbl.children];
+    const next = document.createElement('span');
+    next.textContent = text;
+    if (!booted) { lbl.replaceChildren(next); lbl.style.width = next.offsetWidth + 'px'; return; }
+    next.className = 'enter';
+    lbl.append(next);
+    lbl.style.width = next.offsetWidth + 'px'; // reading the width also commits the enter state
+    next.className = '';
+    old.forEach(o => {
+      o.className = 'exit';
+      o.setAttribute('aria-hidden', 'true');
+      setTimeout(() => o.remove(), 220);
+    });
+  }
+
+  function render() {
+    const grow = enabled ? GROW[level] : 0;
+    const iconGrow = enabled ? ICON_GROW[level] : 0;
+    root.style.setProperty('--g', grow);
+    root.style.setProperty('--stretch', ((ICON + iconGrow) / ICON).toFixed(4));
+    toggle.setAttribute('aria-checked', String(enabled));
+    setLabel(enabled ? 'Motion enabled' : listening ? 'Motion disabled' : 'Enable motion (required)');
+    if (pitch === null) return;
+    readout.hidden = true;
+    $('data').hidden = false;
+    const deg = Math.round(pitch);
+    if (deg !== shownDeg)   { shownDeg = deg;   $('nfPitch').textContent = String(deg).padStart(2, '0') + '°'; }
+    if (grow !== shownGrow) { shownGrow = grow; $('nfGrow').textContent = '+' + grow + 'px'; }
+    $('growOn').hidden = !enabled;
+    $('growOff').hidden = enabled;
+  }
+
+  function setPitch(p) {
+    pitch = p;
+    level = nextLevel(p, level);
+    render();
+  }
+
+  function onOrientation(e) {
+    if (e.beta === null || e.gamma === null) return;
+    gotEvent = true;
+    const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    const landscape = Math.abs(angle) === 90 || angle === 270;
+    // 0 = lying flat, 90 = upright
+    let p = Math.abs(landscape ? e.gamma : e.beta);
+    if (p > 90) p = 180 - p;
+    setPitch(p);
+  }
+
+  // No sensor (desktop): offer a slider so the effect can still be tried
+  function simulate() {
+    sim.hidden = false;
+    sim.addEventListener('input', () => setPitch(Number(sim.value)));
+    setPitch(Number(sim.value));
+  }
+
+  function listen() {
+    if (listening) return;
+    listening = true;
+    readout.textContent = 'Waiting for motion…';
+    window.addEventListener('deviceorientation', onOrientation);
+    setTimeout(() => { if (!gotEvent) simulate(); }, 1200);
+  }
+
+  toggle.addEventListener('click', async () => {
+    if (!listening) {
+      try {
+        const res = await DeviceOrientationEvent.requestPermission();
+        if (res !== 'granted') { readout.textContent = 'Motion access denied. Allow it in Safari settings, then reload.'; return; }
+      } catch (err) { readout.textContent = 'Could not request motion access.'; return; }
+      listen();
+      enabled = true;
+      render();
+      return;
+    }
+    enabled = !enabled;
+    render();
+  });
+
+  if (needsPermission) {
+    render(); // switch shows off until the tap that grants motion access
+  } else if ('DeviceOrientationEvent' in window) {
+    listen();
+    render();
+  } else {
+    listening = true;
+    simulate();
+  }
+  booted = true;
+
+  /* ---------- swiping between components ---------- */
+  const track = $('track'), hint = $('hint');
+  const tabs = [...document.querySelectorAll('nav button')];
+  const dots = [...$('dots').children];
+  let active = 0, ticking = false;
+
+  function setActive(i) {
+    if (i === active) return;
+    active = i;
+    tabs.forEach((t, n) => t.setAttribute('aria-current', String(n === i)));
+    dots.forEach((d, n) => d.classList.toggle('on', n === i));
+    closeMenu();
+  }
+  track.addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      setActive(Math.round(track.scrollLeft / track.clientWidth));
+    });
+  }, { passive: true });
+  tabs.forEach((t, i) => t.addEventListener('click', () => {
+    track.scrollTo({ left: i * track.clientWidth, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+  }));
+
+  /* ---------- swipe hint shimmer ----------
+     Plays on its own: one sweep, a rest, repeat. While the track is being touched
+     or is scrolling, autoplay pauses and the sweep is scrubbed by the swipe instead:
+     one slide of travel = one full sweep, backwards included. It resumes from
+     wherever the swipe left it. */
+  const SWEEP = 1700, REST = 1100; // ms
+  let pos = 0, rest = 0, shown = -1, lastTs = 0;
+  let following = false, touching = false, startPos = 0, startScroll = 0, idleTimer = 0;
+
+  function beginFollow() {
+    if (following) return;
+    following = true;
+    startPos = rest > 0 ? 0 : pos;
+    rest = 0;
+    startScroll = track.scrollLeft;
+  }
+  function endFollowSoon() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { if (!touching) following = false; }, 150);
+  }
+  function shimmer(ts) {
+    const dt = Math.min(ts - lastTs, 64); lastTs = ts;
+    if (following) {
+      const travelled = (track.scrollLeft - startScroll) / (track.clientWidth || 1);
+      pos = (((startPos + travelled) % 1) + 1) % 1;
+    } else if (rest > 0) {
+      rest -= dt;
+      if (rest <= 0) pos = 0;
+    } else {
+      pos += dt / SWEEP;
+      if (pos >= 1) { pos = 1; rest = REST; }
+    }
+    if (pos !== shown) { shown = pos; hint.style.setProperty('--p', pos.toFixed(4)); }
+    requestAnimationFrame(shimmer);
+  }
+  if (!reduceMotion.matches) {
+    track.addEventListener('touchstart', () => { touching = true; clearTimeout(idleTimer); beginFollow(); }, { passive: true });
+    const release = () => { touching = false; endFollowSoon(); };
+    track.addEventListener('touchend', release, { passive: true });
+    track.addEventListener('touchcancel', release, { passive: true });
+    track.addEventListener('scroll', () => { beginFollow(); endFollowSoon(); }, { passive: true });
+    requestAnimationFrame(ts => { lastTs = ts; shimmer(ts); });
+  }
+
+  /* ---------- dropdown ---------- */
+  const dd = $('dd'), ddTrigger = $('ddTrigger'), ddLabel = $('ddLabel');
+  const opts = [...document.querySelectorAll('.opt')];
+
+  function openMenu()  { dd.setAttribute('data-open', ''); ddTrigger.setAttribute('aria-expanded', 'true'); }
+  function closeMenu() { dd.removeAttribute('data-open'); ddTrigger.setAttribute('aria-expanded', 'false'); }
+
+  ddTrigger.addEventListener('click', () => dd.hasAttribute('data-open') ? closeMenu() : openMenu());
+  opts.forEach(o => o.addEventListener('click', () => {
+    opts.forEach(x => x.setAttribute('aria-selected', String(x === o)));
+    ddLabel.textContent = o.querySelector('.ink').textContent;
+    closeMenu();
+    ddTrigger.focus({ preventScroll: true });
+  }));
+  document.addEventListener('pointerdown', e => { if (!dd.contains(e.target)) closeMenu(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && dd.hasAttribute('data-open')) { closeMenu(); ddTrigger.focus({ preventScroll: true }); }
+  });
+
+  /* ---------- skill dialog ---------- */
+  const skillDialog = $('skillDialog'), skillCopy = $('skillCopy'), skillCmd = $('skillCmd');
+  $('skillOpen').addEventListener('click', () => skillDialog.showModal());
+  $('skillClose').addEventListener('click', () => skillDialog.close());
+  skillDialog.addEventListener('click', e => { if (e.target === skillDialog) skillDialog.close(); });
+  skillCopy.addEventListener('click', async () => {
+    let ok = true;
+    try { await navigator.clipboard.writeText(skillCmd.textContent); }
+    catch (err) {
+      // Clipboard blocked: select the command so it can be copied by hand
+      ok = false;
+      const r = document.createRange(); r.selectNodeContents(skillCmd);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    }
+    skillCopy.textContent = ok ? 'Copied' : 'Selected, copy it';
+    setTimeout(() => { skillCopy.textContent = 'Copy command'; }, 1600);
+  });
+</script>
+</body>
+</html>
