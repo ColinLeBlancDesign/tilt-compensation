@@ -12,7 +12,7 @@ Technique by Colin LeBlanc (https://colin.cv). Live demo: https://tilt-button.ve
 ## The rules
 
 1. **Step, don't track.** Use three discrete levels, not a continuous function of the angle. Continuous tracking makes the UI shimmer with every hand tremor.
-2. **Keep it tiny.** The correction is felt, not seen. Starting values that work on 44 to 64px controls: `+0`, `+2`, `+3` px. `+4` is already too much.
+2. **Keep it tiny.** The correction is felt, not seen. Starting values that work on 44 to 64px controls: `+0`, `+1`, `+2` px. `+4` is already too much.
 3. **Add hysteresis.** Shift each threshold about 3° depending on which side you came from, so holding the phone at a boundary doesn't flicker between levels.
 4. **Stretch the contents too.** Scale labels and icons vertically by the same ratio as their container, `(h + grow) / h`. Small icons can take a slightly larger share (up to about `+1px` on a 14px glyph), but no more.
 5. **Keep strokes constant.** Use `vector-effect="non-scaling-stroke"` on stretched SVG paths so horizontal strokes don't get thicker than vertical ones.
@@ -28,8 +28,8 @@ Pitch is `0°` lying flat and `90°` upright.
 | Pitch | Level | Added height |
 | --- | --- | --- |
 | Above 55° | 0 | +0px |
-| 30° to 55° | 1 | +2px |
-| Below 30° | 2 | +3px |
+| 30° to 55° | 1 | +1px |
+| Below 30° | 2 | +2px |
 
 ## CSS
 
@@ -60,13 +60,13 @@ Each component declares its resting height in `--h` (unitless px). JavaScript se
 }
 ```
 
-Height is animated directly rather than with `scaleY` on the whole component, because a transform would also distort borders and corner radii. The change is 2 to 3px inside a reserved slot, so there is no layout cost worth avoiding.
+Height is animated directly rather than with `scaleY` on the whole component, because a transform would also distort borders and corner radii. The change is 1 to 2px inside a reserved slot, so there is no layout cost worth avoiding.
 
 ## JavaScript
 
 ```js
 const T_HIGH = 55, T_LOW = 30, HYST = 3;
-const GROW = [0, 2, 3]; // px per level
+const GROW = [0, 1, 2]; // px per level
 
 let level = 0;
 
@@ -111,13 +111,13 @@ Keep the sensor out of the render loop. Attach one listener at the app root, wri
 
 - Don't apply this to text blocks, images, or whole layouts. It is for discrete controls: buttons, inputs, toggles, menu rows.
 - Don't stretch the text inside an `<input>`; browsers can't scale it separately. Grow the field's box only.
-- Don't go past about 6% of the component's height.
+- Don't go past about 4% of the component's height.
 - Don't prompt for motion access on page load. Tie it to a control the user chose to tap.
 
 ## Checklist
 
 - [ ] Three levels with hysteresis, not continuous tracking
-- [ ] Growth of 3px or less on standard controls
+- [ ] Growth of 2px or less on standard controls
 - [ ] Contents stretched by the container's ratio; SVG strokes non-scaling
 - [ ] Rounded-rect radii elliptical by the same ratio
 - [ ] Fixed-height slot around each component
